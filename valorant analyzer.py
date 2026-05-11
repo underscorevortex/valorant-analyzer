@@ -153,3 +153,57 @@ if analyze:
                     })
 
                 st.dataframe(pd.DataFrame(map_stats).sort_values('Win Rate', ascending=False), use_container_width=True)
+                # ML Prediction
+                st.header("🤖 ML Role Prediction")
+
+                if len(df) > 5:
+                    le_agent = LabelEncoder()
+                    le_role = LabelEncoder()
+                    le_map = LabelEncoder()
+
+                    df['agent_enc'] = le_agent.fit_transform(df['agent'])
+                    df['role_enc'] = le_role.fit_transform(df['role'])
+                    df['map_enc'] = le_map.fit_transform(df['map'])
+
+                    X = df[['agent_enc', 'role_enc', 'kills', 'deaths', 'assists', 'kd', 'map_enc']]
+                    y = df['won']
+
+                    model = RandomForestClassifier(n_estimators=100, random_state=42)
+                    model.fit(X, y)
+
+                    roles = df['role'].unique()
+                    predictions = {}
+
+                    for role in roles:
+                        role_df = df[df['role'] == role]
+                        avg_kills = role_df['kills'].mean()
+                        avg_deaths = role_df['deaths'].mean()
+                        avg_assists = role_df['assists'].mean()
+                        avg_kd = role_df['kd'].mean()
+                        best_map = role_df.groupby('map')['won'].mean().idxmax()
+                        loss_df = role_df[role_df['won'] == 0]
+                        loss_kd = loss_df['kd'].mean() if len(loss_df) > 0 else avg_kd
+
+                        sample = [[
+                            le_agent.transform([role_df['agent'].mode()[0]])[0],
+                            le_role.transform([role])[0],
+                            avg_kills, avg_deaths, avg_assists, avg_kd,
+                            le_map.transform([best_map])[0]
+                        ]]
+
+                        win_prob = model.predict_proba(sample)[0][1]
+                        consistency = (avg_kd * 0.3) + (avg_kills * 0.02) + (loss_kd * 0.3) + (
+                                    role_df['won'].mean() * 0.3)
+                        predictions[role] = {'win_prob': win_prob, 'consistency': consistency}
+
+                    best_role = max(predictions, key=lambda x: predictions[x]['win_prob'])
+
+                    st.markdown("### Predicted Win Probability by Role")
+                    for role, p in sorted(predictions.items(), key=lambda x: x[1]['win_prob'], reverse=True):
+                        st.progress(p['win_prob'])
+                        st.write(
+                            f"**{role}**: {p['win_prob'] * 100:.0f}% win probability | Consistency: {p['consistency']:.2f}")
+
+                    st.success(f"🏆 ML Model predicts your best role is: **{best_role}**")
+                else:
+                    st.warning("Need more games for ML prediction — try increasing game count!")
